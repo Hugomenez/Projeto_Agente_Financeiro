@@ -1,0 +1,9 @@
+requests>=2.32
+python-dotenv>=1.0
+tzdata>=2024.1
+pytest>=8.0
+# áudio (Whisper no próprio PC) e foto do cupom fiscal (QR code)
+faster-whisper>=1.1
+av<16  # o av 16+ removeu um parâmetro que o faster-whisper 1.2 usa
+zxing-cpp>=2.2
+Pillow>=10.0

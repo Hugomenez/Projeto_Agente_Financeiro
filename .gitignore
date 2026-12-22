@@ -1,0 +1,10 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+data/
+.pytest_cache/
+deploy/.servidor.json
+backups/
+# manual pessoal (o público é docs/Manual-Agente-de-Gastos-publico.pdf)
+docs/Manual-Agente-de-Gastos.pdf

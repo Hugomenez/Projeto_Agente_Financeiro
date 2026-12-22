@@ -1,0 +1,4 @@
+* text=auto
+# roda no servidor Linux: precisa de quebras de linha LF
+*.sh text eol=lf
+*.pdf binary
