@@ -54,6 +54,8 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 | `tv 10x de 300` / `notebook 329 por mês restando 20x` | "10x de", "por mês", "cada", "restando", "faltam": valor **de cada parcela** |
 | `alterar parcela 1 total 6580` / `alterar parcela 1 329 por mês` | corrige total ou valor da parcela |
 | `salario 5200 dia 5` / `salario dia 1` | salário líquido e/ou dia em que ele cai |
+| `orcamento` / `orcamento 40` | sugestão de orçamento: guarda 30% (ou mais) do salário e divide o resto |
+| `orcamento aplicar` | transforma a sugestão em meta e limites |
 | `fixo aluguel 1500 dia 5` / `fixos` / `apagar fixo 3` | gastos fixos mensais |
 | `parcela geladeira 350 8x nubank` / `parcelas` / `apagar parcela 2` | parcela que você já paga: valor de cada uma e quantas faltam (contando a deste mês) |
 | `gasolina 200 35L km 45200` | abastecimento: litros e km são opcionais. Aceita `5,79/l` ou `40 litros a 3,99 o litro` |
@@ -78,6 +80,11 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
   Veja [como ativar](docs/Guia-Google-Cloud.md#13-leitura-de-fotos-por-ia-opcional).
 
 **Consumo (km/l)**: é calculado entre dois registros com km e supõe tanque cheio e um carro só.
+
+**Sugestão de orçamento**: aparece ao cadastrar o salário ou com `orcamento`. A conta é
+salário − 30% guardados − fixos − parcelas = dia a dia, dividido por categoria. A divisão segue a
+média dos últimos 3 meses fechados (sem histórico, usa uma divisão padrão). Se o gasto atual não
+couber, o corte começa pelo que não é essencial. Nada muda até você mandar `orcamento aplicar`.
 
 **Alterar** (só muda o que você escrever, o resto continua igual):
 
@@ -171,6 +178,7 @@ app/
   speech.py        áudio -> texto (Whisper local) e números falados
   receipt.py       foto do cupom fiscal: QR code + página da Sefaz
   vision.py        foto sem QR code: leitura pelo Gemini (opcional)
+  budget.py        sugestão de orçamento a partir do salário
   fuel.py          abastecimento: litros, km e consumo
   db.py            SQLite
   telegram_bot.py  canal Telegram

@@ -9,14 +9,14 @@ from datetime import date, datetime, time, timedelta
 
 import requests
 
-from . import config, finance, fuel, reports, vision
+from . import budget, config, finance, fuel, reports, vision
 from .categories import CATEGORIES, canon_category, display_category, infer_category, learn_key
 from .config import TZ
 from .cycle import get_cycle
 from .db import Database
 from .money import find_amount, format_brl
-from .parser import (ParsedExpense, extract_installments, installment_value_kind, parse_expense,
-                     parse_parts)
+from .parser import (ParsedExpense, extract_due_day, extract_installments, installment_value_kind,
+                     parse_expense, parse_parts)
 from .textutil import norm
 
 log = logging.getLogger("agente-gastos")
@@ -44,6 +44,8 @@ Compra parcelada (valor total):
 Orçamento e economia:
 • fatura dia 1 fecha dia 25  (organiza tudo pela fatura do cartão)
 • salario 5200 dia 5  (salário líquido e dia em que cai)
+• orcamento  (sugestão: guardar 30% e dividir o resto)
+• orcamento 40  (guardar 40%)  |  orcamento aplicar
 • fixo aluguel 1500 dia 5  |  fixos
 • parcela geladeira 350 8x nubank  (valor da parcela e quantas faltam)
 • parcelas  (lista o que falta pagar)
@@ -119,12 +121,17 @@ def handle_message(db: Database, chat_id: int, text: str, now: datetime | None =
             return finance.panorama(db, chat_id, now, back=1 if period == "mes passado" else 0)
         return reports.summary(db, chat_id, period, now)
     if first in ("salario", "renda"):
-        return finance.salary_command(db, chat_id, args)
+        reply = finance.salary_command(db, chat_id, args)
+        if find_amount(extract_due_day(args)[1]) and db.setting(chat_id, "salario"):
+            reply += "\n\n" + budget.command(db, chat_id, "", now)  # salário novo: já sugere a divisão
+        return reply
+    if first in ("orcamento", "sugestao") or (first == "aplicar" and rest.startswith("orcamento")):
+        return budget.command(db, chat_id, clean if first == "aplicar" else args, now)
     if first == "meta":
         return finance.goal_command(db, chat_id, args)
     if first in ("fatura", "ciclo"):
         return finance.invoice_command(db, chat_id, args, now)
-    if first in ("economia", "projecao", "planejamento", "orcamento", "sobra"):
+    if first in ("economia", "projecao", "planejamento", "sobra"):
         return finance.plan(db, chat_id, now)
     if first == "fixos" or (first == "fixo" and not rest):
         return finance.fixed_list(db, chat_id)
