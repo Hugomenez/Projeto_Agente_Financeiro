@@ -2,17 +2,24 @@
 
 O Telegram (ou, no futuro, o WhatsApp) só entrega o texto aqui e devolve a resposta.
 """
+import json
+import logging
 import re
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 
-from . import finance, reports
+import requests
+
+from . import config, finance, fuel, reports, vision
 from .categories import CATEGORIES, canon_category, display_category, infer_category, learn_key
 from .config import TZ
 from .cycle import get_cycle
 from .db import Database
 from .money import find_amount, format_brl
-from .parser import extract_installments, parse_expense, parse_parts
+from .parser import (ParsedExpense, extract_installments, installment_value_kind, parse_expense,
+                     parse_parts)
 from .textutil import norm
+
+log = logging.getLogger("agente-gastos")
 
 HELP = """💸 Agente de gastos
 
@@ -24,6 +31,12 @@ Registrar (qualquer ordem):
 • farmácia 42 #saude  (força a categoria)
 • 🎤 áudio: fale do mesmo jeito que escreveria
 • 🧾 foto do cupom fiscal com o QR code (legenda opcional: crédito nubank)
+• 📷 foto sem QR code: eu leio e você confirma com sim ou não
+
+Abastecimento:
+• gasolina 200 35L km 45200  (litros e km são opcionais)
+• abastecimentos  (histórico e consumo em km/l)
+• alterar 12 km 45200  |  alterar 12 35L
 
 Compra parcelada (valor total):
 • tv 3000 crédito nubank 10x
@@ -68,6 +81,10 @@ EDIT_TARGETS = {"ultimo", "ultima", "fixo", "fixos", "parcela", "parcelas",
                 "salario", "renda", "meta", "limite", "limites"}
 
 
+YES_WORDS = {"sim", "s", "ok", "confirmar", "confirmo"}
+NO_WORDS = {"nao", "n", "descartar", "cancelar"}
+
+
 def handle_message(db: Database, chat_id: int, text: str, now: datetime | None = None) -> str:
     now = (now or datetime.now(TZ)).astimezone(TZ)
     clean = (text or "").strip().lstrip("﻿")
@@ -88,6 +105,14 @@ def handle_message(db: Database, chat_id: int, text: str, now: datetime | None =
 
     if first in ("start", "ajuda", "help", "comandos"):
         return HELP
+    if first in YES_WORDS or first in NO_WORDS:
+        reply = _answer_pending(db, chat_id, first in YES_WORDS, args, now)
+        if reply:
+            return reply
+        if len(words) == 1:
+            return "Não há nenhuma foto esperando confirmação."
+    if first in ("abastecimentos", "abastecimento", "consumo") and not rest:
+        return fuel.history(db, chat_id)
     if first in ("resumo", "relatorio"):
         period = rest if rest in ("hoje", "semana", "mes passado", "ano") else "mes"
         if period in ("mes", "mes passado"):  # panorama completo da fatura/mês
@@ -165,11 +190,13 @@ def handle_receipt(db: Database, chat_id: int, rec, caption: str = "",
 
     # legenda primeiro: o que você escrever vale mais do que o que veio do cupom
     parts = [caption.strip(), store, format_brl(rec.cents)]
+    if rec.ml:
+        parts.append(f"{rec.ml / 1000:.3f}L")
     if rec.when:
         parts.append(f"{rec.when:%d/%m/%Y %H:%M}")
     if rec.pay_type and not parse_parts(caption, now).pay_type:  # legenda já diz? ela vale
         parts.append(_PAY_WORD[rec.pay_type])
-    reply = _register(db, chat_id, " ".join(p for p in parts if p), now)
+    reply = _register(db, chat_id, " ".join(p for p in parts if p), now, is_fuel=bool(rec.ml))
 
     last = db.last_expense(chat_id)
     if reply.startswith("✅") and last:
@@ -180,7 +207,151 @@ def handle_receipt(db: Database, chat_id: int, rec, caption: str = "",
     return f"🧾 Cupom fiscal lido ({rec.uf}): {origin}\n\n{reply}"
 
 
-def _register(db: Database, chat_id: int, text: str, now: datetime) -> str:
+# ---- foto: QR code e Sefaz primeiro (grátis); a IA só entra quando eles não resolvem
+def handle_photo(db: Database, chat_id: int, path: str, caption: str = "",
+                 now: datetime | None = None) -> str:
+    from . import receipt
+
+    now = (now or datetime.now(TZ)).astimezone(TZ)
+    rec = receipt.parse_qr(receipt.read_qr(path) or "")
+    if rec:  # a página da Sefaz traz loja, data e pagamento (e o valor, no QR comum)
+        try:
+            receipt.fetch(rec)
+        except requests.RequestException as exc:
+            log.warning("Sefaz indisponível: %s", exc)
+    solved = rec and (rec.cents or db.receipt_expense(chat_id, rec.key))
+    if solved or not vision.enabled():
+        return handle_receipt(db, chat_id, rec, caption, now)
+
+    usage_key = f"ia_fotos_{now:%Y%m}"  # conta única (chat 0): o limite protege a fatura da API
+    used = db.setting(0, usage_key) or 0
+    if used >= config.GEMINI_MAX_FOTOS_MES:
+        return (handle_receipt(db, chat_id, rec, caption, now)
+                + f"\n\nℹ️ A leitura por IA chegou ao limite de {config.GEMINI_MAX_FOTOS_MES} fotos no mês.")
+    db.set_setting(0, usage_key, used + 1)
+    try:
+        reading = vision.read_photo(path, now)
+    except vision.VisionError as exc:
+        log.warning("Leitura por IA falhou: %s", exc)
+        return (handle_receipt(db, chat_id, rec, caption, now)
+                + "\n\nℹ️ A leitura por IA também falhou agora. Tente a foto de novo mais tarde.")
+    return handle_reading(db, chat_id, reading, caption, rec.key if rec else None, now)
+
+
+def handle_reading(db: Database, chat_id: int, reading, caption: str, receipt_key: str | None,
+                   now: datetime) -> str:
+    """Dados lidos pela IA: entram na fila e só viram gasto depois do 'sim'."""
+    data = {**reading.as_dict(), "caption": caption.strip(), "key": receipt_key}
+    if not _merge_reading(db, chat_id, data, "", now)[0].cents:
+        if reading.km:
+            return (f"📷 Li {fuel.format_km(reading.km)} no painel, mas não achei um valor.\n"
+                    f"Para juntar ao último abastecimento: alterar ultimo km {reading.km}")
+        return ("📷 Não consegui ler o valor nessa foto.\n"
+                "Tente mais de perto e com boa luz, ou digite: mercado 87,50 crédito nubank")
+    db.add_pending(chat_id, json.dumps(data), reports.to_utc_str(now))
+    queue = _pending(db, chat_id, now)
+    text = _preview(db, chat_id, queue[0], now)
+    if len(queue) > 1:
+        text = f"📥 Foto guardada. Há {len(queue)} esperando; confirme uma de cada vez.\n\n{text}"
+    return text
+
+
+def _pending(db: Database, chat_id: int, now: datetime):
+    return db.pending(chat_id, reports.to_utc_str(now - timedelta(days=1)))
+
+
+def _merge_reading(db: Database, chat_id: int, data: dict, extra: str, now: datetime):
+    """Junta as fontes, da mais forte para a mais fraca: resposta ('sim crédito nubank'),
+    legenda da foto, leitura da IA. Retorna (gasto, nº de parcelas, abastecimento)."""
+    fuelish = bool(data["ml"]) or fuel.is_fuel(f"{extra} {data['caption']} {data['store'] or ''}")
+    texts, n, gas = [], None, fuel.Fuel()
+    for source in (extra, data["caption"]):
+        times, rest = extract_installments(source)
+        found, rest = fuel.extract_fuel(rest, force=fuelish)
+        kind, rest = installment_value_kind(rest) if times else ("total", rest)
+        p = parse_parts(rest, now, db.known_cards(chat_id))
+        if times and p.cents and installment_value_kind(source)[0] == "parcela":
+            p.cents *= times
+        texts.append(p)
+        n = n or times
+        gas = fuel.Fuel(*(a if a is not None else b for a, b in
+                          ((gas.ml, found.ml), (gas.km, found.km), (gas.price, found.price))))
+    if gas.ml is None and gas.price is None:
+        gas.ml = data["ml"]
+    if gas.km is None:
+        gas.km = data["km"]
+
+    def pick(name, fallback=None):
+        return next((v for v in (getattr(p, name) for p in texts) if v is not None), fallback)
+
+    pay = pick("pay_type", data["pay_type"])
+    card = pick("card", data["card"] if pay == data["pay_type"] else None)
+    if card:
+        card = parse_parts(f"crédito {card}", now, db.known_cards(chat_id)).card or card
+    day = pick("day", date.fromisoformat(data["day"]) if data["day"] else None)
+    hm = pick("hm") or (tuple(map(int, data["hm"].split(":"))) if data["hm"] else None)
+    if data["store"]:
+        from .receipt import short_store
+        store = short_store(data["store"])
+    else:
+        store = "Abastecimento" if fuelish else "Compra"
+    desc = pick("description", store)
+    tag = pick("tag")
+    category = tag or infer_category(desc, db.learned(chat_id))
+    if category == "outros" and desc != store:
+        category = infer_category(store, db.learned(chat_id))
+    if category == "outros" and gas:
+        category = "transporte"
+    when = datetime.combine(day or now.date(), time(*(hm or (now.hour, now.minute))), tzinfo=TZ)
+    expense = ParsedExpense(pick("cents", data["cents"]), desc, category, pay,
+                            card if pay in ("credito", "debito", None) else None, when, tag is not None)
+    return expense, n if n and n >= 2 else None, gas
+
+
+def _preview(db: Database, chat_id: int, row, now: datetime) -> str:
+    p, n, gas = _merge_reading(db, chat_id, json.loads(row["payload"]), "", now)
+    out = ["📷 Li na foto. Confira:",
+           f"{p.description} · {format_brl(p.cents)}" + (f" em {n}x" if n else ""),
+           f"{display_category(p.category)} · {reports.pay_label(p.pay_type, p.card)} · {p.when:%d/%m/%Y %H:%M}"]
+    if gas and not n:
+        warning = fuel.complete(gas, p.cents)
+        if gas.ml or gas.km:
+            out.append(fuel.describe(gas.ml, gas.km, p.cents))
+        if warning:
+            out.append(warning)
+    out += ["", "Responda sim para registrar ou não para descartar.",
+            "Dá para corrigir junto: sim 45,90  |  sim crédito nubank  |  sim ontem"]
+    return "\n".join(out)
+
+
+def _answer_pending(db: Database, chat_id: int, yes: bool, extra: str, now: datetime) -> str | None:
+    """'sim …' ou 'não' para a foto mais antiga da fila. None se não houver nenhuma."""
+    queue = _pending(db, chat_id, now)
+    if not queue:
+        return None
+    data = json.loads(queue[0]["payload"])
+    if yes:
+        p, n, gas = _merge_reading(db, chat_id, data, extra, now)
+        if n:
+            pay = " ".join(x for x in (_PAY_WORD.get(p.pay_type), p.card) if x)
+            reply = finance.register_purchase(
+                db, chat_id, f"{p.description} {format_brl(p.cents)} {pay} {n}x {p.when:%d/%m/%Y}", n, now)
+        else:
+            reply = _save_expense(db, chat_id, p, now, gas)
+            if data["key"]:
+                db.save_receipt(chat_id, data["key"], db.last_expense(chat_id)["id"])
+    else:
+        reply = "🗑️ Foto descartada. Nada foi registrado."
+    db.delete_pending(chat_id, queue[0]["id"])
+    if len(queue) > 1:
+        reply += "\n\n— Próxima foto —\n" + _preview(db, chat_id, queue[1], now)
+    return reply
+
+
+def _register(db: Database, chat_id: int, text: str, now: datetime, is_fuel: bool = False) -> str:
+    gas, text = fuel.extract_fuel(text, force=is_fuel)
+    if gas and not parse_parts(text, now).cents and fuel.total_cents(gas):
+        text += " " + format_brl(fuel.total_cents(gas))  # "40 litros a 3,99 o litro"
     n, without_n = extract_installments(text)
     if not n:
         # "Celular 15 Pro crédito Inter": nome de um parcelamento + só o cartão -> atualiza o cartão
@@ -199,7 +370,13 @@ def _register(db: Database, chat_id: int, text: str, now: datetime) -> str:
     if p is None:
         return ("Não achei o valor 🤔 Exemplo: mercado 87,50 crédito nubank\n"
                 "Digite 'ajuda' para ver tudo.")
+    if gas and p.category == "outros":
+        p.category = "transporte"
+    return _save_expense(db, chat_id, p, now, gas)
 
+
+def _save_expense(db: Database, chat_id: int, p: ParsedExpense, now: datetime,
+                  gas: fuel.Fuel | None = None) -> str:
     ts = reports.to_utc_str(p.when)
     exp_id = db.add_expense(chat_id, ts, p.cents, p.description, p.category, p.pay_type, p.card)
 
@@ -214,6 +391,13 @@ def _register(db: Database, chat_id: int, text: str, now: datetime) -> str:
         f"{p.description} · {format_brl(p.cents)}",
         f"{cat_name} · {reports.pay_label(p.pay_type, p.card)} · {p.when:%d/%m %H:%M}",
     ]
+    if gas:
+        warning = fuel.complete(gas, p.cents)
+        if gas.ml or gas.km is not None:
+            db.save_fuel(chat_id, exp_id, gas.ml, gas.km)
+            out.extend(fuel.report_lines(db, chat_id, exp_id))
+        if warning:
+            out.append(warning)
 
     spent = reports.month_total(db, chat_id, p.when, p.category)
     limit = db.limits(chat_id).get(p.category)
@@ -236,6 +420,7 @@ def _register(db: Database, chat_id: int, text: str, now: datetime) -> str:
 EDIT_HELP = """O que quer alterar? Exemplos:
 • alterar 12 95,90  (valor do gasto #12)
 • alterar ultimo pix  |  alterar 12 crédito inter  |  alterar 12 #lazer  |  alterar 12 ontem
+• alterar 12 35L km 45200  (litros e km do abastecimento)
 • alterar fixo 1 1600  |  alterar fixo 1 dia 10
 • alterar parcela 2 380  |  alterar parcela 2 5x  (faltam 5)
 • alterar salario 5500  |  alterar meta 1200  |  alterar limite mercado 900
@@ -271,6 +456,9 @@ def _edit_expense(db: Database, chat_id: int, exp_id: int, args: str, now: datet
     old = db.get("expenses", chat_id, exp_id)
     if not old:
         return "Não encontrei esse gasto. Use 'ultimos' para ver os números."
+    old_gas = db.fuel_of(chat_id, exp_id)
+    gas, args = fuel.extract_fuel(args, force=bool(old_gas) or old["category"] == "transporte"
+                                  or fuel.is_fuel(old["description"]))
     p = parse_parts(args, now, db.known_cards(chat_id))
     desc = finance.clean_description(p.description)
 
@@ -297,10 +485,19 @@ def _edit_expense(db: Database, chat_id: int, exp_id: int, args: str, now: datet
         day = p.day or old_dt.date()
         h, m = p.hm or (old_dt.hour, old_dt.minute)
         fields["ts_utc"] = reports.to_utc_str(datetime.combine(day, time(h, m), tzinfo=TZ))
-    if not fields:
+    if not fields and not gas:
         return EDIT_HELP
 
     new = db.update("expenses", chat_id, exp_id, **fields)
+    gas_changes, gas_warning = [], None
+    if gas:
+        gas_warning = fuel.complete(gas, new["cents"])
+        if gas.ml or gas.km is not None:
+            db.save_fuel(chat_id, exp_id, gas.ml, gas.km)
+            saved = db.fuel_of(chat_id, exp_id)
+            before = old_gas or {"ml": None, "km": None}
+            gas_changes = [("Litros", fuel.format_liters(before["ml"]), fuel.format_liters(saved["ml"])),
+                           ("Km", fuel.format_km(before["km"]), fuel.format_km(saved["km"]))]
     old_dt, new_dt = reports.from_utc_str(old["ts_utc"]), reports.from_utc_str(new["ts_utc"])
     out = [f"✏️ Gasto #{exp_id} alterado: {new['description']}", finance.changes_text([
         ("Descrição", old["description"], new["description"]),
@@ -309,7 +506,12 @@ def _edit_expense(db: Database, chat_id: int, exp_id: int, args: str, now: datet
         ("Pagamento", reports.pay_label(old["pay_type"], old["card"]),
          reports.pay_label(new["pay_type"], new["card"])),
         ("Data", f"{old_dt:%d/%m %H:%M}", f"{new_dt:%d/%m %H:%M}"),
+        *gas_changes,
     ])]
+    if gas or (old_gas and p.cents):
+        out.extend(fuel.report_lines(db, chat_id, exp_id))
+    if gas_warning:
+        out.append(gas_warning)
     if get_cycle(db, chat_id).ym_of(new_dt) == get_cycle(db, chat_id).ym_of(now):
         alerts = reports.limit_alerts(db, chat_id, new["category"], new_dt)
         if alerts:

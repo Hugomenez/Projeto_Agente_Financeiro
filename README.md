@@ -4,7 +4,8 @@ Você manda uma frase no Telegram ("mercado 87,50 crédito nubank") e o agente r
 valor, categoria, forma de pagamento, cartão e horário. Também gera resumos e avisa
 quando você chega a 80% e 100% do limite mensal de uma categoria.
 
-Sem API paga: Python + SQLite + Telegram. Roda no seu PC ou 24 horas por dia na nuvem, dentro
+Python + SQLite + Telegram, sem API paga obrigatória. Só a leitura de foto sem QR code, que é
+opcional, usa o Gemini (centavos por mês). Roda no seu PC ou 24 horas por dia na nuvem, dentro
 do plano grátis do Google Cloud (que pede cartão no cadastro).
 
 **Documentação:** [Guia do Google Cloud e acesso ao banco](docs/Guia-Google-Cloud.md) ·
@@ -55,10 +56,12 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 | `salario 5200 dia 5` / `salario dia 1` | salário líquido e/ou dia em que ele cai |
 | `fixo aluguel 1500 dia 5` / `fixos` / `apagar fixo 3` | gastos fixos mensais |
 | `parcela geladeira 350 8x nubank` / `parcelas` / `apagar parcela 2` | parcela que você já paga: valor de cada uma e quantas faltam (contando a deste mês) |
+| `gasolina 200 35L km 45200` | abastecimento: litros e km são opcionais. Aceita `5,79/l` ou `40 litros a 3,99 o litro` |
+| `abastecimentos` | histórico com preço por litro e consumo em km/l |
 | `meta 1000` | meta de economia mensal |
 | `economia` | salário − fixos − parcelas − dia a dia = economia prevista, e os próximos 6 meses |
 
-**Áudio e foto** (grátis, tudo roda na máquina do bot):
+**Áudio e foto** (grátis e na máquina do bot, menos a leitura por IA):
 
 - 🎤 **Áudio**: fale como escreveria ("mercado oitenta e sete e cinquenta no crédito nubank").
   O Whisper transcreve na própria máquina. Na primeira vez ele baixa o modelo (~460 MB) e cada
@@ -68,12 +71,20 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
   pagamento na Sefaz. A legenda da foto complementa ou corrige: `crédito nubank`, `#casa`.
   O mesmo cupom não é registrado duas vezes. Se a Sefaz não mostrar o valor, a página
   fica salva em `data/cupons/` para ajustar o leitor.
+- 📷 **Foto sem QR code** (opcional): com `GEMINI_API_KEY` no `.env`, o Gemini lê nota amassada,
+  comprovante ou bomba de combustível. Ele só entra se o QR code ou a Sefaz falharem, e **nada é
+  gravado antes do seu `sim`**. Dá para corrigir junto (`sim 45,90`, `sim crédito nubank`) ou
+  descartar com `não`. Sem resposta, a foto vence em 24 horas.
+  Veja [como ativar](docs/Guia-Google-Cloud.md#13-leitura-de-fotos-por-ia-opcional).
+
+**Consumo (km/l)**: é calculado entre dois registros com km e supõe tanque cheio e um carro só.
 
 **Alterar** (só muda o que você escrever, o resto continua igual):
 
 | Você escreve | O que muda |
 |---|---|
 | `alterar 12 95,90` / `alterar ultimo pix` | valor / pagamento de um gasto |
+| `alterar 12 35L km 45200` | litros e km de um abastecimento |
 | `alterar 12 crédito inter` / `alterar 12 #lazer` / `alterar 12 ontem 20:00` | cartão / categoria / data |
 | `alterar fixo 1 1600` / `alterar fixo 1 dia 10` | valor / vencimento do fixo |
 | `alterar parcela 2 380` / `alterar parcela 2 5x` | valor da parcela / quantas faltam |
@@ -159,6 +170,8 @@ app/
   finance.py       salário, fixos, parcelas e projeção de economia
   speech.py        áudio -> texto (Whisper local) e números falados
   receipt.py       foto do cupom fiscal: QR code + página da Sefaz
+  vision.py        foto sem QR code: leitura pelo Gemini (opcional)
+  fuel.py          abastecimento: litros, km e consumo
   db.py            SQLite
   telegram_bot.py  canal Telegram
   cli.py           simulador

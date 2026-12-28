@@ -27,6 +27,7 @@ Troque os marcadores pelos seus valores:
 10. [Consultar o banco](#10-consultar-o-banco)
 11. [Backup e restauração](#11-backup-e-restauração)
 12. [Problemas comuns](#12-problemas-comuns)
+13. [Leitura de fotos por IA (opcional)](#13-leitura-de-fotos-por-ia-opcional)
 
 ---
 
@@ -156,8 +157,9 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 ```
 
 **7.3.** Abra o `.env` com `notepad .env` e acrescente a linha abaixo. A VM tem 1 GB de
-memória, e o modelo de voz padrão (`small`) é pesado para ela. A linha precisa estar no `.env`
-**do PC**, porque cada envio substitui o `.env` da VM.
+memória, e o modelo de voz padrão (`small`) é pesado para ela. O instalador usa `base` sozinho
+quando a linha não existe, mas não troca um valor que você já tenha definido. Cada envio substitui
+o `.env` da VM pelo **do PC**.
 
 ```text
 WHISPER_MODEL=base
@@ -173,8 +175,8 @@ WHISPER_MODEL=base
 .\deploy\iniciar-com-windows.ps1 -Status
 ```
 
-O status deve mostrar `NÃO instalado` e `PARADO`. Não pule esta conferência: o `enviar.ps1`
-não percebe o bot quando ele roda escondido pelo Agendador de Tarefas.
+O status deve mostrar `NÃO instalado` e `PARADO`. O `enviar.ps1` também recusa o envio se
+encontrar o bot rodando no PC.
 
 **7.5.** Envie o projeto e o banco:
 
@@ -193,7 +195,7 @@ A primeira vez leva vários minutos. O final esperado é
 1. `resumo`: os gastos antigos devem aparecer.
 2. Um áudio curto, como "mercado dez reais no pix". Depois, `apagar ultimo`.
 3. Uma foto de cupom fiscal com QR code. A VM fica nos EUA, e a Sefaz do seu estado pode
-   recusar o acesso. Se isso acontecer, registre o gasto por texto.
+   recusar o acesso. Se isso acontecer, registre por texto ou ative a [seção 13](#13-leitura-de-fotos-por-ia-opcional).
 
 ## 9. Rotina de uso
 
@@ -300,8 +302,10 @@ feito para isso e o banco pode corromper.
 | `receipts` | Cupons já lidos, para não registrar duas vezes |
 | `learned` | Palavras aprendidas para cada categoria |
 | `settings` | Configurações numéricas, por chat |
+| `fuel` | Litros e km de cada abastecimento |
+| `pending` | Fotos lidas pela IA esperando o seu `sim` |
 
-A coluna `cents` está em **centavos** e a `ts_utc` está em **UTC**.
+A coluna `cents` está em **centavos**, a `ml` em **mililitros** e a `ts_utc` em **UTC**.
 
 ### 10.5 Consultas prontas
 
@@ -333,6 +337,23 @@ SELECT
 FROM expenses
 GROUP BY mes, category
 ORDER BY mes DESC, total_reais DESC;
+```
+
+Abastecimentos:
+
+```sql
+SELECT
+    e.id,
+    datetime(e.ts_utc, '-3 hours') AS data_brasilia,
+    e.description,
+    e.cents / 100.0 AS valor_reais,
+    f.ml / 1000.0 AS litros,
+    ROUND(e.cents * 10.0 / f.ml, 3) AS preco_litro,
+    f.km
+FROM fuel AS f
+INNER JOIN expenses AS e
+    ON e.id = f.expense_id
+ORDER BY e.ts_utc DESC;
 ```
 
 ## 11. Backup e restauração
@@ -379,3 +400,40 @@ Ligue o bot e confira com `resumo` no Telegram:
 | Cupom sem valor | A Sefaz pode ter recusado o acesso ou mudado a página. Registre por texto e veja o `-Log` |
 | Porta 8080 em uso no PC | Troque `-L 8080:` por `-L 8081:` e acesse <http://127.0.0.1:8081> |
 | Cobrança inesperada | Em **Faturamento › Relatórios**, agrupe por SKU. Confira tipo da máquina, disco, região e snapshots |
+| `A leitura por IA também falhou` | Veja o motivo no `-Log`. `API key not valid`: confira a chave. `HTTP 429`: limite ou faturamento do Gemini |
+
+## 13. Leitura de fotos por IA (opcional)
+
+O QR code e a Sefaz continuam sendo a primeira tentativa, sem custo. O Gemini só é chamado quando
+eles não resolvem, e o gasto só é gravado depois do seu `sim`.
+
+**13.1.** Em <https://aistudio.google.com/apikey>, crie uma chave em um projeto **com faturamento
+ativo**. No plano gratuito da API, o Google pode usar o conteúdo enviado para melhorar os produtos
+dele.
+
+**13.2.** Acrescente no `.env` do PC. Nunca publique essa chave:
+
+```text
+GEMINI_API_KEY=sua_chave
+```
+
+**13.3.** Envie para a VM:
+
+```powershell
+.\deploy\enviar.ps1
+```
+
+**13.4.** Mande no Telegram uma foto de comprovante sem QR code, confira os dados e responda `sim`.
+
+| Opção no `.env` | Padrão | Para que serve |
+|---|---|---|
+| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Troca o modelo |
+| `GEMINI_MAX_FOTOS_MES` | `100` | Máximo de fotos por mês, somando todos os usuários. `0` desliga |
+
+**Custo:** estimativa de US$ 0,08 para 100 fotos por mês. Confira os
+[preços atuais](https://ai.google.dev/gemini-api/docs/pricing).
+
+**Privacidade:** a foto inteira vai para o Google, e um cupom pode mostrar **CPF**, nome e final do
+cartão. O bot remove os metadados (como a localização) e pede à IA para não devolver esses dados,
+mas não apaga o que aparece na imagem. Cubra o CPF antes de fotografar, se preferir. Para desligar o
+envio, remova a `GEMINI_API_KEY` e envie de novo.

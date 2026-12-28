@@ -9,7 +9,7 @@ import requests
 
 from . import config
 from .db import Database
-from .service import handle_message, handle_receipt, handle_voice
+from .service import handle_message, handle_photo, handle_voice
 
 log = logging.getLogger("agente-gastos")
 
@@ -68,15 +68,7 @@ def _media_reply(db: Database, chat_id: int, msg: dict) -> str | None:
             log.info("Áudio transcrito: %r", transcript)
             return handle_voice(db, chat_id, transcript)
 
-        from . import receipt
-        path = download(image_id, tmp)
-        rec = receipt.parse_qr(receipt.read_qr(path) or "")
-        if rec:  # a página da Sefaz traz loja, data e pagamento (e o valor, no QR comum)
-            try:
-                receipt.fetch(rec)
-            except requests.RequestException as exc:
-                log.warning("Sefaz indisponível: %s", exc)
-        return handle_receipt(db, chat_id, rec, msg.get("caption") or "")
+        return handle_photo(db, chat_id, download(image_id, tmp), msg.get("caption") or "")
 
 
 _LOCK_PORT = 47231  # porta local usada só como trava: duas cópias não conseguem abrir a mesma
@@ -135,7 +127,7 @@ def run() -> None:
                     reply = "Ops, deu erro ao processar essa mensagem. Tente de outro jeito."
                 if reply is None:
                     reply = ("Ainda não entendo esse tipo de mensagem. Mande texto, áudio "
-                             "ou foto do cupom fiscal (com o QR code).")
+                             "ou foto do cupom fiscal.")
                 send(chat_id, reply)
         except KeyboardInterrupt:
             log.info("Encerrado.")

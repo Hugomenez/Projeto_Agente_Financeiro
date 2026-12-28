@@ -38,6 +38,7 @@ class Receipt:
     when: datetime | None = None
     pay_type: str | None = None   # credito | debito | pix | dinheiro
     items: list[str] = field(default_factory=list)
+    ml: int | None = None         # combustível: litros x 1000
 
     @property
     def uf(self) -> str:
@@ -147,7 +148,16 @@ def parse_page(r: Receipt, raw_html: str) -> Receipt:
             break
 
     r.store = _store_name(text)
+    r.ml = _fuel_ml(low)
     return r
+
+
+def _fuel_ml(low: str) -> int | None:
+    """Litros de combustível, se o cupom tiver um único item vendido em litros."""
+    if not re.search(r"gasolina|etanol|diesel|[aá]lcool\s+(?:comum|hidratado|combust)", low):
+        return None
+    found = re.findall(r"qtde?[^:\d]{0,20}:\s*(\d{1,3}[.,]\d{1,4}|\d{1,3})\s*un\s*:\s*(?:lt?|litros?)\b", low)
+    return round(float(found[0].replace(",", ".")) * 1000) or None if len(found) == 1 else None
 
 
 def _store_name(text: str) -> str | None:

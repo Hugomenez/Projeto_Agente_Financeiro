@@ -18,7 +18,10 @@ if [ "$MEM_MB" -lt 2000 ] && [ ! -f /swapfile ]; then
   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile
   sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile
   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
-  grep -q '^WHISPER_MODEL=' .env || echo 'WHISPER_MODEL=base' >> .env
+fi
+# Fora do bloco do swap: cada envio troca o .env do servidor pelo do PC.
+if [ "$MEM_MB" -lt 2000 ] && ! grep -q '^WHISPER_MODEL=' .env; then
+  printf '\nWHISPER_MODEL=base\n' >> .env
 fi
 
 echo ">> Ambiente Python"
