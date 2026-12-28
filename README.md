@@ -83,8 +83,8 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 
 **Sugestão de orçamento**: aparece ao cadastrar o salário ou com `orcamento`. A conta é
 salário − 30% guardados − fixos − parcelas = dia a dia, dividido por categoria. A divisão segue a
-média dos últimos 3 meses fechados (sem histórico, usa uma divisão padrão). Se o gasto atual não
-couber, o corte começa pelo que não é essencial. Nada muda até você mandar `orcamento aplicar`.
+média dos últimos 3 meses completos. Antes disso, projeta os dias já registrados (mínimo de 14) ou
+usa uma divisão padrão. Avisa se houver muito gasto em "Outros". Se o gasto atual não couber, o corte começa pelo que não é essencial. Nada muda até você mandar `orcamento aplicar`.
 
 **Alterar** (só muda o que você escrever, o resto continua igual):
 

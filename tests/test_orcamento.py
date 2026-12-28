@@ -100,3 +100,34 @@ def test_fixo_nao_estoura_limite_no_resumo(db):
     say(db, "fixo aluguel 1500", "limite moradia 200", "luz 100")
     r = say(db, "resumo")
     assert "Moradia: R$ 1.600,00 · dia a dia R$ 100,00 / R$ 200,00" in r and "50%" in r and "🚨" not in r
+
+
+# ---------------- de onde vem a média
+def test_primeiro_mes_pela_metade_nao_entra_na_media(db):
+    say(db, "salario 5000", "mercado 300 20/10", "mercado 1000 10/11")  # outubro começou no dia 20
+    b = budget.build(db, CHAT, NOW)
+    assert (b.average, b.periods, b.days) == ({"mercado": 100000}, 1, 0)
+
+
+def test_mes_registrado_desde_o_inicio_conta(db):
+    say(db, "salario 5000", "mercado 600 3/10", "mercado 1000 10/11")
+    b = budget.build(db, CHAT, NOW)
+    assert (b.average, b.periods) == ({"mercado": 80000}, 2)
+
+
+def test_sem_mes_completo_projeta_os_dias(db):
+    r = say(db, "mercado 500 21/11", "mercado 500 5/12", "salario 5000")  # 20 dias até 10/12
+    assert "Projetado dos seus 20 dias" in r
+    assert budget.build(db, CHAT, NOW).average == {"mercado": 155000}     # 1000 / 20 x 31
+
+
+def test_poucos_dias_usa_divisao_padrao(db):
+    r = say(db, "mercado 500 5/12", "salario 5000")
+    assert "divisão padrão" in r and not budget.build(db, CHAT, NOW).average
+
+
+def test_avisa_muito_gasto_em_outros(db):
+    r = say(db, "mercado 500 2/11", "xpto 400 3/11", "abc 90 4/11", "salario 5000")
+    assert "49% dos gastos estão em Outros" in r and "#2 Xpto: R$ 400,00" in r
+    assert "alterar 2 #mercado" in r
+    assert "em Outros" not in say(db, "alterar 2 #mercado", "alterar 3 #lazer", "orcamento")

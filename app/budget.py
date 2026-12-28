@@ -7,13 +7,14 @@ depois desconta fixos e parcelas e divide o que sobra entre as categorias do dia
 """
 import re
 from dataclasses import dataclass
+from datetime import timedelta
 
 from .categories import display_category
 from .cycle import get_cycle
 from .db import Database
 from .finance import HISTORY_MONTHS, commitments, ym_of
 from .money import format_brl
-from .reports import to_utc_str, ym_total
+from .reports import from_utc_str, to_utc_str, ym_total
 from .textutil import norm
 
 MIN_SAVE_PCT = 30
@@ -25,6 +26,10 @@ DEFAULT_SHARES = {"mercado": 35, "transporte": 20, "alimentacao": 15, "lazer": 1
 ESSENTIAL = {"mercado", "transporte", "saude", "moradia", "educacao", "pet"}
 FLEX_FLOOR = 0.3  # nem o supérfluo cai a menos de 30% do que é hoje: orçamento irreal não é seguido
 
+START_TOLERANCE = 5   # começou a registrar até o 5º dia seguinte ao início: o período conta como completo
+MIN_DAYS = 14         # sem período completo, a partir de quantos dias de registro dá para projetar
+OTHERS_WARNING = 0.2  # fração em "Outros" a partir da qual a divisão fica pouco confiável
+
 
 @dataclass
 class Budget:
@@ -35,7 +40,8 @@ class Budget:
     installments: int
     pool: int                 # sobra para o dia a dia (pode ser negativa)
     average: dict[str, int]   # média mensal por categoria; vazio = sem histórico
-    periods: int              # meses (ou faturas) usados na média
+    periods: int              # meses (ou faturas) completos usados na média
+    days: int                 # sem período completo: dias de registro usados na projeção
     split: dict[str, int]
 
     @property
@@ -43,16 +49,38 @@ class Budget:
         return self.pool - sum(self.split.values())
 
 
-def _averages(db: Database, chat_id: int, ym: int) -> tuple[dict[str, int], int]:
-    """Média por categoria dos últimos períodos fechados que tiveram gastos."""
+def _averages(db: Database, chat_id: int, ym: int, now) -> tuple[dict[str, int], int, int]:
+    """(gasto mensal por categoria, períodos completos usados, dias usados na projeção).
+
+    O período em que o uso do bot começou só conta se foi registrado quase desde o início: pela
+    metade, ele puxaria a média para baixo. Sem nenhum completo, projeta os dias já registrados.
+    """
+    first = db.first_expense_ts(chat_id)
+    if not first:
+        return {}, 0, 0
+    first = from_utc_str(first)
     cycle, totals, periods = get_cycle(db, chat_id), {}, 0
-    for k in range(1, HISTORY_MONTHS + 1):
-        start, end = cycle.bounds(ym - k)
+
+    def add(start, end):
         rows = db.between(chat_id, to_utc_str(start), to_utc_str(end))
-        periods += bool(rows)
         for r in rows:
             totals[r["category"]] = totals.get(r["category"], 0) + r["cents"]
-    return {c: round(v / periods) for c, v in totals.items()}, periods
+        return bool(rows)
+
+    for k in range(1, HISTORY_MONTHS + 1):
+        start, end = cycle.bounds(ym - k)
+        if start + timedelta(days=START_TOLERANCE) > first:
+            periods += add(start, end)
+    if periods:
+        return {c: round(v / periods) for c, v in totals.items()}, periods, 0
+
+    start, end = cycle.bounds(ym)
+    since = max(first, cycle.bounds(ym - HISTORY_MONTHS)[0])
+    days = (now.date() - since.date()).days + 1
+    if days < MIN_DAYS or not add(since, now + timedelta(seconds=1)):
+        return {}, 0, 0
+    length = (end.date() - start.date()).days
+    return {c: round(v * length / days) for c, v in totals.items()}, 0, days
 
 
 def split_pool(pool: int, average: dict[str, int]) -> dict[str, int]:
@@ -83,9 +111,9 @@ def build(db: Database, chat_id: int, now, pct: int | None = None) -> Budget:
         save = min(max(save, db.setting(chat_id, "meta") or 0), salary)
     fixed, installments, _ = commitments(db, chat_id, ym)
     pool = salary - save - fixed - installments
-    average, periods = _averages(db, chat_id, ym)
+    average, periods, days = _averages(db, chat_id, ym, now)
     return Budget(salary, round(save / salary * 100), save, fixed, installments, pool, average, periods,
-                  split_pool(pool, average))
+                  days, split_pool(pool, average))
 
 
 def command(db: Database, chat_id: int, args: str, now) -> str:
@@ -144,12 +172,17 @@ def _describe(db: Database, chat_id: int, b: Budget, now, number: int | None) ->
     out.append("")
     if b.average:
         total = sum(b.average.values())
-        out.append(f"Baseado na sua média de {b.periods} {word}: {format_brl(total)} no dia a dia.")
+        if b.days:
+            out.append(f"Projetado dos seus {b.days} dias de registro: {format_brl(total)} por mês no dia a dia. "
+                       "Fica mais certo quando fechar um mês completo.")
+        else:
+            out.append(f"Baseado na sua média de {b.periods} {word}: {format_brl(total)} no dia a dia.")
         if total > b.pool:
             out.append(f"✂️ Para caber, corte {format_brl(total - b.pool)} por mês, começando pelo que não é essencial.")
     else:
-        out.append("Ainda não há um mês fechado de gastos: usei uma divisão padrão. "
+        out.append(f"Ainda não há {MIN_DAYS} dias de gastos registrados: usei uma divisão padrão. "
                    "Com o seu histórico, a sugestão passa a seguir os seus hábitos.")
+    out += _others_warning(db, chat_id, b, now)
     spent = ym_total(db, chat_id, cycle.ym_of(now))
     if spent:
         out.append(f"Já gasto {cycle.short(cycle.ym_of(now))}: {format_brl(spent)} de {format_brl(b.pool)}.")
@@ -159,6 +192,22 @@ def _describe(db: Database, chat_id: int, b: Budget, now, number: int | None) ->
     out += ["", f"Para usar como meta e limites: orcamento{suffix} aplicar",
             "Para guardar mais: orcamento 40"]
     return "\n".join(out)
+
+
+def _others_warning(db: Database, chat_id: int, b: Budget, now) -> list[str]:
+    """Muito gasto sem categoria: mostra os maiores, já com o comando para corrigir."""
+    others = b.average.get("outros", 0)
+    if not others or others < sum(b.average.values()) * OTHERS_WARNING:
+        return []
+    start = get_cycle(db, chat_id).bounds(ym_of(now, db, chat_id) - HISTORY_MONTHS)[0]
+    rows = [r for r in db.between(chat_id, to_utc_str(start), to_utc_str(now + timedelta(seconds=1)))
+            if r["category"] == "outros"]
+    rows.sort(key=lambda r: -r["cents"])
+    out = [f"⚠️ {others / sum(b.average.values()) * 100:.0f}% dos gastos estão em Outros, "
+           "e isso distorce a divisão. Os maiores:"]
+    out += [f"   • #{r['id']} {r['description']}: {format_brl(r['cents'])}" for r in rows[:3]]
+    out.append(f"   Para corrigir: alterar {rows[0]['id']} #mercado")
+    return out
 
 
 def _apply(db: Database, chat_id: int, b: Budget) -> str:

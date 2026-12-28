@@ -127,6 +127,9 @@ class Database:
             "SELECT * FROM expenses WHERE chat_id=? ORDER BY id DESC LIMIT 1", (chat_id,), "one"
         )
 
+    def first_expense_ts(self, chat_id) -> str | None:
+        return self._run("SELECT MIN(ts_utc) AS t FROM expenses WHERE chat_id=?", (chat_id,), "one")["t"]
+
     def recent(self, chat_id, n=10):
         return self._run(
             "SELECT * FROM expenses WHERE chat_id=? ORDER BY ts_utc DESC, id DESC LIMIT ?",
