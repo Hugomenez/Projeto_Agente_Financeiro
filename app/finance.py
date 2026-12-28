@@ -605,8 +605,11 @@ def panorama(db: Database, chat_id: int, now: datetime, back: int = 0) -> str:
     for cat, v in by_cat.items():
         line = f"{display_category(cat)}: {format_brl(v)}"
         if cat in limits:
-            p = v / limits[cat] * 100
-            line += f" / {format_brl(limits[cat])} {bar(p)} {p:.0f}%" + (" 🚨" if p >= 100 else " ⚠️" if p >= 80 else "")
+            used = sum(r["cents"] for r in rows if r["category"] == cat)
+            p = used / limits[cat] * 100
+            line += (f" / {format_brl(limits[cat])}" if used == v
+                     else f" · dia a dia {format_brl(used)} / {format_brl(limits[cat])}")
+            line += f" {bar(p)} {p:.0f}%" + (" 🚨" if p >= 100 else " ⚠️" if p >= 80 else "")
         lines.append((v, "\n".join([line] + item_lines(cat))))
     out += [text for _, text in sorted(lines, key=lambda x: -x[0])] or ["(nenhum gasto ainda)"]
     for cat in limits:  # limites sem gasto ainda

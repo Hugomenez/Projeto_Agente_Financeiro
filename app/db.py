@@ -58,6 +58,18 @@ CREATE TABLE IF NOT EXISTS installments (
     start_ym INTEGER NOT NULL,       -- mês da 1ª parcela restante (ano*12 + mês-1)
     count INTEGER NOT NULL           -- parcelas a partir de start_ym
 );
+CREATE TABLE IF NOT EXISTS fuel (
+    expense_id INTEGER PRIMARY KEY,  -- gasto a que o abastecimento pertence
+    chat_id INTEGER NOT NULL,
+    ml INTEGER,                      -- litros x 1000
+    km INTEGER                       -- odômetro no momento do abastecimento
+);
+CREATE TABLE IF NOT EXISTS pending (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    payload TEXT NOT NULL,           -- leitura da foto (JSON) esperando o "sim"
+    created_utc TEXT NOT NULL
+);
 """
 
 
@@ -107,12 +119,16 @@ class Database:
         )
         if row:
             self._run("DELETE FROM expenses WHERE chat_id=? AND id=?", (chat_id, expense_id))
+            self._run("DELETE FROM fuel WHERE chat_id=? AND expense_id=?", (chat_id, expense_id))
         return row
 
     def last_expense(self, chat_id):
         return self._run(
             "SELECT * FROM expenses WHERE chat_id=? ORDER BY id DESC LIMIT 1", (chat_id,), "one"
         )
+
+    def first_expense_ts(self, chat_id) -> str | None:
+        return self._run("SELECT MIN(ts_utc) AS t FROM expenses WHERE chat_id=?", (chat_id,), "one")["t"]
 
     def recent(self, chat_id, n=10):
         return self._run(
@@ -214,6 +230,39 @@ class Database:
             " ON CONFLICT(chat_id, nfce_key) DO UPDATE SET expense_id=excluded.expense_id",
             (chat_id, key, expense_id),
         )
+
+    # ---- abastecimentos
+    def save_fuel(self, chat_id, expense_id, ml, km):
+        """Grava litros e km. None mantém o que já estava gravado."""
+        self._run(
+            "INSERT INTO fuel (expense_id, chat_id, ml, km) VALUES (?,?,?,?)"
+            " ON CONFLICT(expense_id) DO UPDATE SET ml=COALESCE(excluded.ml, ml),"
+            " km=COALESCE(excluded.km, km)",
+            (expense_id, chat_id, ml, km),
+        )
+
+    def fuel_of(self, chat_id, expense_id):
+        return self._run("SELECT * FROM fuel WHERE chat_id=? AND expense_id=?", (chat_id, expense_id), "one")
+
+    def fuel_rows(self, chat_id):
+        """Abastecimentos com os dados do gasto, do mais antigo para o mais novo."""
+        return self._run(
+            "SELECT e.id, e.ts_utc, e.cents, e.description, f.ml, f.km FROM fuel f"
+            " JOIN expenses e ON e.id = f.expense_id AND e.chat_id = f.chat_id"
+            " WHERE f.chat_id=? ORDER BY e.ts_utc, e.id", (chat_id,), "all")
+
+    # ---- fotos lidas pela IA esperando confirmação
+    def add_pending(self, chat_id, payload: str, created_utc: str):
+        self._run("INSERT INTO pending (chat_id, payload, created_utc) VALUES (?,?,?)",
+                  (chat_id, payload, created_utc))
+
+    def pending(self, chat_id, since_utc: str):
+        """Fila de confirmações, da mais antiga para a mais nova. Apaga as vencidas."""
+        self._run("DELETE FROM pending WHERE chat_id=? AND created_utc<?", (chat_id, since_utc))
+        return self._run("SELECT * FROM pending WHERE chat_id=? ORDER BY id", (chat_id,), "all")
+
+    def delete_pending(self, chat_id, pending_id):
+        self._run("DELETE FROM pending WHERE chat_id=? AND id=?", (chat_id, pending_id))
 
     # ---- configurações (salário, meta de economia)
     def set_setting(self, chat_id, key, value: int | None):

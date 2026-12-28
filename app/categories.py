@@ -23,7 +23,7 @@ KEYWORDS = {
     "alimentacao": "ifood restaurante lanche pizza hamburguer cafe padaria almoco jantar sorvete "
     "bar cerveja acai pao marmita churrasco mcdonald mcdonalds burger bk lanchonete",
     "transporte": "uber 99 gasolina combustivel posto estacionamento pedagio onibus metro "
-    "passagem ipva oficina abastecimento etanol pneu pneus",
+    "passagem ipva oficina abastecimento etanol diesel combustiveis pneu pneus",
     "moradia": "aluguel condominio luz energia agua internet gas iptu cemig copasa",
     "saude": "farmacia remedio consulta medico dentista exame drogaria",
     "lazer": "cinema show viagem teatro parque jogo ingresso",

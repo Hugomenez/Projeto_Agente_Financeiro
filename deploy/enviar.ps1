@@ -69,10 +69,11 @@ if ($BaixarBanco) {
 }
 
 # ---- o bot não pode rodar no PC e no servidor ao mesmo tempo
-$local = Get-CimInstance Win32_Process -Filter "Name='python.exe'" |
+$local = Get-CimInstance Win32_Process -Filter "Name='python.exe' OR Name='pythonw.exe'" |
     Where-Object { $_.CommandLine -match '-m app(\s|$)' -and $_.CommandLine -notmatch ' sim' }
 if ($local) {
     Write-Host "O bot está rodando neste PC. Feche-o (Ctrl+C no terminal dele) antes de enviar." -ForegroundColor Yellow
+    Write-Host "Se ele roda escondido: .\deploy\iniciar-com-windows.ps1 -Remover"
     Write-Host "Duas cópias ligadas = mensagens respondidas em dobro."
     exit 1
 }
