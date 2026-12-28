@@ -4,7 +4,11 @@ Você manda uma frase no Telegram ("mercado 87,50 crédito nubank") e o agente r
 valor, categoria, forma de pagamento, cartão e horário. Também gera resumos e avisa
 quando você chega a 80% e 100% do limite mensal de uma categoria.
 
-Sem API paga, sem servidor, sem cartão de crédito: Python + SQLite + Telegram.
+Sem API paga: Python + SQLite + Telegram. Roda no seu PC ou 24 horas por dia na nuvem, dentro
+do plano grátis do Google Cloud (que pede cartão no cadastro).
+
+**Documentação:** [Guia do Google Cloud e acesso ao banco](docs/Guia-Google-Cloud.md) ·
+[Manual em PDF](docs/Manual-Agente-de-Gastos-publico.pdf)
 
 ## 1. Criar o bot (2 minutos)
 
@@ -54,11 +58,12 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 | `meta 1000` | meta de economia mensal |
 | `economia` | salário − fixos − parcelas − dia a dia = economia prevista, e os próximos 6 meses |
 
-**Áudio e foto** (grátis, tudo roda no seu PC):
+**Áudio e foto** (grátis, tudo roda na máquina do bot):
 
 - 🎤 **Áudio**: fale como escreveria ("mercado oitenta e sete e cinquenta no crédito nubank").
-  O Whisper transcreve no próprio PC. Na primeira vez ele baixa o modelo (~460 MB) e cada
-  áudio leva alguns segundos. Troque o modelo com `WHISPER_MODEL=base` no `.env` se o PC for lento.
+  O Whisper transcreve na própria máquina. Na primeira vez ele baixa o modelo (~460 MB) e cada
+  áudio leva alguns segundos. Troque o modelo com `WHISPER_MODEL=base` no `.env` se a máquina for lenta
+  (na VM `e2-micro`, use sempre `base`).
 - 🧾 **Foto do cupom fiscal (NFC-e)**: o bot lê o QR code e busca loja, valor, data e
   pagamento na Sefaz. A legenda da foto complementa ou corrige: `crédito nubank`, `#casa`.
   O mesmo cupom não é registrado duas vezes. Se a Sefaz não mostrar o valor, a página
@@ -86,7 +91,7 @@ sozinha com um aviso.
 ## Onde fica rodando
 
 O bot usa *long polling*: ele só precisa de internet, não de endereço público.
-Rode no seu PC (grátis). O bot só responde enquanto o programa estiver aberto, e as
+Rode no seu PC ou [na nuvem](#rodar-24h-na-nuvem-google-cloud). O bot só responde enquanto o programa estiver aberto, e as
 mensagens enviadas nesse intervalo são entregues quando ele voltar (o Telegram guarda
 por cerca de 24 h). O banco é o arquivo `data/gastos.db`: faça cópia de vez em quando.
 
@@ -105,28 +110,37 @@ Cria a tarefa "AgenteGastos" no Agendador de Tarefas: o bot liga escondido quand
 entra no Windows e um vigia o religa em 10 s se ele cair. O log fica em `data/bot.log`.
 Só responde com o PC ligado (em suspensão ele pausa e volta sozinho ao acordar).
 
-## Rodar 24h na nuvem
+## Rodar 24h na nuvem (Google Cloud)
 
-No Brasil, a Oracle Cloud Always Free só aceita conta de empresa (CNPJ). Alternativas:
-Google Cloud e2-micro (grátis, se aceitar pessoa física) ou uma VPS paga pequena. Os
-scripts abaixo funcionam em qualquer servidor Ubuntu; o exemplo usa a Oracle.
+O bot roda em uma VM `e2-micro` com Ubuntu 24.04, dentro do plano grátis do Google Cloud.
+O passo a passo completo, da criação da conta à consulta do banco, está no
+**[Guia do Google Cloud](docs/Guia-Google-Cloud.md)**.
 
-1. Crie a conta em oracle.com/cloud/free (região: Brazil East - São Paulo).
-2. Compute › Instances › Create instance: imagem **Ubuntu 24.04**, shape
-   **VM.Standard.A1.Flex** (2 OCPUs, 12 GB). Em "Add SSH keys", baixe a chave privada.
-   Se der "Out of capacity", tente mais tarde ou com 1 OCPU / 6 GB.
-3. Anote o **IP público** da máquina.
-4. **Desligue o bot no PC** (Ctrl+C) e, na pasta do projeto:
-   ```powershell
-   .\deploy\enviar.ps1 -Servidor IP_PUBLICO -Chave C:\caminho\chave.key -ComBanco
-   ```
-   Se o Windows bloquear scripts: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+Com a VM criada e o bot do PC desligado, o primeiro envio é:
 
-Depois de mudar o código: `.\deploy\enviar.ps1` (sem `-ComBanco`, que substituiria o banco
-do servidor pelo do PC). Outros: `-Log`, `-Status`, `-Parar`, `-Ligar`, `-BaixarBanco`.
+```powershell
+.\deploy\enviar.ps1 -Servidor IP_DA_VM -Usuario agente -Chave "$HOME\.ssh\agente-gastos" -ComBanco
+```
+
+Depois de mudar o código, use só `.\deploy\enviar.ps1`. **Não repita o `-ComBanco`**: ele troca
+o banco do servidor pelo do PC. Outros: `-Log`, `-Status`, `-Parar`, `-Ligar`, `-BaixarBanco`.
 
 No servidor o bot liga sozinho, reinicia se cair e faz backup diário do banco em
 `~/agente-gastos/backups` (30 dias). A partir daí, **não ligue mais o bot no PC**.
+
+Os scripts servem para outros servidores Ubuntu, como uma VPS paga. Só mudam a criação da
+máquina e o `-Usuario` (padrão: `ubuntu`).
+
+## Consultar o banco de dados
+
+O banco é um arquivo SQLite. Com o bot na nuvem, há três formas de ver os dados, todas
+explicadas no [guia](docs/Guia-Google-Cloud.md#10-consultar-o-banco):
+
+| Forma | Dados |
+|---|---|
+| No navegador, com `sqlite-web` por túnel SSH | Ao vivo |
+| No terminal, com `sqlite3` por SSH | Ao vivo |
+| Cópia no PC (`-BaixarBanco`) para DBeaver, ODBC, Excel ou Power BI | Do último download |
 
 ## Testes
 
@@ -148,6 +162,11 @@ app/
   db.py            SQLite
   telegram_bot.py  canal Telegram
   cli.py           simulador
+deploy/
+  enviar.ps1               envia e controla o bot no servidor
+  setup.sh                 instala no Ubuntu (chamado pelo enviar.ps1)
+  iniciar-com-windows.ps1  início automático no Windows
+docs/                      guia do Google Cloud e manual em PDF
 tests/
 ```
 
