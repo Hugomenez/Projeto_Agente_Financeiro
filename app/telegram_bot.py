@@ -10,6 +10,7 @@ import requests
 from . import config
 from .db import Database
 from .service import handle_message, handle_photo, handle_voice
+from .textutil import split_message
 
 log = logging.getLogger("agente-gastos")
 
@@ -19,9 +20,10 @@ def _api(method: str) -> str:
 
 
 def send(chat_id: int, text: str) -> None:
-    r = requests.post(_api("sendMessage"), json={"chat_id": chat_id, "text": text}, timeout=20)
-    if not r.ok:
-        log.warning("Falha ao enviar mensagem: %s %s", r.status_code, r.text[:200])
+    for part in split_message(text):
+        r = requests.post(_api("sendMessage"), json={"chat_id": chat_id, "text": part}, timeout=20)
+        if not r.ok:
+            log.warning("Falha ao enviar mensagem: %s %s", r.status_code, r.text[:200])
 
 
 def typing(chat_id: int) -> None:

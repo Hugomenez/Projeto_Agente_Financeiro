@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 
 import requests
 
-from . import budget, config, finance, fuel, reports, vision
+from . import budget, config, finance, fuel, listing, reports, vision
 from .categories import CATEGORIES, canon_category, display_category, infer_category, learn_key
 from .config import TZ
 from .cycle import get_cycle
@@ -63,6 +63,8 @@ Relatórios:
 • resumo  |  resumo hoje  |  resumo semana
 • resumo mes passado  |  resumo ano
 • ultimos
+• gastos  |  gastos tudo  |  gastos novembro  (lista completa)
+• gastos nubank  |  gastos mercado mes passado
 
 Alterar (só o que você escrever muda):
 • alterar 12 95,90  |  alterar ultimo pix  |  alterar 12 #lazer
@@ -146,6 +148,9 @@ def handle_message(db: Database, chat_id: int, text: str, now: datetime | None =
             return finance.delete_fixed(db, chat_id, int(words[2]))
         if words[1] in ("parcela", "parcelas", "parcelamento"):
             return finance.delete_installment(db, chat_id, int(words[2]))
+    if ((first == "gastos" or (first in ("listar", "lista", "meus", "todos") and "gastos" in words))
+            and not find_amount(clean)):  # "gastos com mercado 50" continua sendo um registro
+        return listing.command(db, chat_id, clean, now)
     if first in ("ultimos", "extrato", "historico"):
         return reports.recent_list(db, chat_id)
     if first == "categorias":
