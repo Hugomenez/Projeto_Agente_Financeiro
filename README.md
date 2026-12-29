@@ -49,6 +49,8 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 | `limite mercado 800` / `limite total 4000` | define limite mensal |
 | `limites` / `limite mercado 0` | lista / remove |
 | `resumo`, `resumo hoje`, `resumo semana`, `resumo mes passado`, `resumo ano` | relatórios |
+| `gastos` / `gastos tudo` | lista cada gasto, dia a dia, com o total |
+| `gastos novembro`, `gastos nubank`, `gastos mercado mes passado` | a mesma lista com filtros de período, cartão, pagamento e categoria |
 | `ultimos`, `apagar ultimo`, `apagar 12` | histórico e correção |
 | `tv 3000 crédito nubank 10x` | parcelado: sem pista, o valor é o **total** (10x de 300) |
 | `tv 10x de 300` / `notebook 329 por mês restando 20x` | "10x de", "por mês", "cada", "restando", "faltam": valor **de cada parcela** |
@@ -178,6 +180,7 @@ app/
   speech.py        áudio -> texto (Whisper local) e números falados
   receipt.py       foto do cupom fiscal: QR code + página da Sefaz
   vision.py        foto sem QR code: leitura pelo Gemini (opcional)
+  listing.py       lista detalhada dos gastos, com filtros
   budget.py        sugestão de orçamento a partir do salário
   fuel.py          abastecimento: litros, km e consumo
   db.py            SQLite
