@@ -85,6 +85,6 @@ def _lines(rows, title: str, with_year: bool) -> list[str]:
             out.append(f"#{r['id']} {icon} {r['description']} · {format_brl(r['cents'])} · "
                        f"{pay_label(r['pay_type'], r['card']).split(' ', 1)[1]}")
     last = rows[-1]["id"]
-    out += ["", f"Total: {format_brl(total)}", "Fixos e parcelas ficam à parte: fixos  |  parcelas",
+    out += ["", f"Total: {format_brl(total)}", "Fixos, parcelas e anuais ficam à parte: fixos  |  parcelas  |  anuais",
             f"Para corrigir: alterar {last} 95,90  ·  apagar {last}"]
     return out

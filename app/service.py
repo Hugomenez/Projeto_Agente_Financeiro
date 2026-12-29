@@ -9,7 +9,7 @@ from datetime import date, datetime, time, timedelta
 
 import requests
 
-from . import budget, config, finance, fuel, listing, reports, vision
+from . import annual, budget, config, finance, fuel, listing, reports, vision
 from .categories import CATEGORIES, canon_category, display_category, infer_category, learn_key
 from .config import TZ
 from .cycle import get_cycle
@@ -49,9 +49,10 @@ Orçamento e economia:
 • fixo aluguel 1500 dia 5  |  fixos
 • parcela geladeira 350 8x nubank  (valor da parcela e quantas faltam)
 • parcelas  (lista o que falta pagar)
+• anual ipva 2980 3x fevereiro  |  anuais  (repetem todo ano)
 • meta 1000  (quanto quer guardar por mês)
 • economia  (projeção do mês e dos próximos 6)
-Fixos e parcelas entram sozinhos na conta: não registre de novo como gasto.
+Fixos, parcelas e anuais entram sozinhos na conta: não registre de novo como gasto.
 
 Limites mensais:
 • limite mercado 800
@@ -68,20 +69,20 @@ Relatórios:
 
 Alterar (só o que você escrever muda):
 • alterar 12 95,90  |  alterar ultimo pix  |  alterar 12 #lazer
-• alterar fixo 1 1600  |  alterar parcela 2 5x
+• alterar fixo 1 1600  |  alterar parcela 2 5x  |  alterar anual 1 3100
 • alterar salario 5500  |  alterar meta 1200
 • fixo/parcela com o mesmo nome atualiza o existente
 
 Corrigir:
 • apagar ultimo  |  apagar 12
-• apagar fixo 3  |  apagar parcela 2
+• apagar fixo 3  |  apagar parcela 2  |  apagar anual 1
 • categorias
 
 Alertas automáticos aos 80% e 100% de cada limite."""
 
 _LIMIT_FILLER = {"de", "da", "do", "para", "em", "no", "na"}
 EDIT_WORDS = {"alterar", "editar", "corrigir", "mudar", "trocar", "atualizar"}
-EDIT_TARGETS = {"ultimo", "ultima", "fixo", "fixos", "parcela", "parcelas",
+EDIT_TARGETS = {"ultimo", "ultima", "fixo", "fixos", "parcela", "parcelas", "anual", "anuais",
                 "salario", "renda", "meta", "limite", "limites"}
 
 
@@ -141,6 +142,8 @@ def handle_message(db: Database, chat_id: int, text: str, now: datetime | None =
         return finance.fixed_command(db, chat_id, args, now)
     if first in ("parcelas", "parcela"):
         return finance.installment_command(db, chat_id, args if first == "parcela" else "", now)
+    if first in ("anual", "anuais"):
+        return annual.command(db, chat_id, args, now)
     if first in EDIT_WORDS and (len(words) == 1 or words[1].isdigit() or words[1] in EDIT_TARGETS):
         return _edit(db, chat_id, clean, words, now) if len(words) > 1 else EDIT_HELP
     if first in ("apagar", "remover", "excluir") and len(words) == 3 and words[2].isdigit():
@@ -148,6 +151,8 @@ def handle_message(db: Database, chat_id: int, text: str, now: datetime | None =
             return finance.delete_fixed(db, chat_id, int(words[2]))
         if words[1] in ("parcela", "parcelas", "parcelamento"):
             return finance.delete_installment(db, chat_id, int(words[2]))
+        if words[1] in ("anual", "anuais"):
+            return annual.delete(db, chat_id, int(words[2]))
     if ((first == "gastos" or (first in ("listar", "lista", "meus", "todos") and "gastos" in words))
             and not find_amount(clean)):  # "gastos com mercado 50" continua sendo um registro
         return listing.command(db, chat_id, clean, now)
@@ -435,8 +440,9 @@ EDIT_HELP = """O que quer alterar? Exemplos:
 • alterar 12 35L km 45200  (litros e km do abastecimento)
 • alterar fixo 1 1600  |  alterar fixo 1 dia 10
 • alterar parcela 2 380  |  alterar parcela 2 5x  (faltam 5)
+• alterar anual 1 3100  |  alterar anual 1 março
 • alterar salario 5500  |  alterar meta 1200  |  alterar limite mercado 900
-Os números aparecem em: ultimos, fixos, parcelas."""
+Os números aparecem em: ultimos, fixos, parcelas, anuais."""
 
 
 def _edit(db: Database, chat_id: int, clean: str, words: list[str], now: datetime) -> str:
@@ -445,12 +451,14 @@ def _edit(db: Database, chat_id: int, clean: str, words: list[str], now: datetim
     # salário, meta e limite: o próprio comando já substitui o valor
     if target in ("salario", "renda", "meta", "limite", "limites"):
         return handle_message(db, chat_id, " ".join(original[1:]), now)
-    if target in ("fixo", "fixos", "parcela", "parcelas"):
+    if target in ("fixo", "fixos", "parcela", "parcelas", "anual", "anuais"):
         if len(words) < 3 or not words[2].isdigit():
             return EDIT_HELP
         args = " ".join(original[3:])
         if target.startswith("fixo"):
             return finance.edit_fixed(db, chat_id, int(words[2]), args, now)
+        if target.startswith("anua"):
+            return annual.edit(db, chat_id, int(words[2]), args, now)
         return finance.edit_installment(db, chat_id, int(words[2]), args, now)
     if target.isdigit():
         exp_id = int(target)
