@@ -60,10 +60,11 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 | `orcamento aplicar` | transforma a sugestão em meta e limites |
 | `fixo aluguel 1500 dia 5` / `fixos` / `apagar fixo 3` | gastos fixos mensais |
 | `parcela geladeira 350 8x nubank` / `parcelas` / `apagar parcela 2` | parcela que você já paga: valor de cada uma e quantas faltam (contando a deste mês) |
+| `anual ipva 2980 3x fevereiro` / `anuais` / `apagar anual 1` | gasto que se repete todo ano, à vista ou em até 12x (o valor é o total do ano) |
 | `gasolina 200 35L km 45200` | abastecimento: litros e km são opcionais. Aceita `5,79/l` ou `40 litros a 3,99 o litro` |
 | `abastecimentos` | histórico com preço por litro e consumo em km/l |
 | `meta 1000` | meta de economia mensal |
-| `economia` | salário − fixos − parcelas − dia a dia = economia prevista, e os próximos 6 meses |
+| `economia` | salário − fixos − parcelas − anuais − dia a dia = economia prevista, e os próximos 6 meses |
 
 **Áudio e foto** (grátis e na máquina do bot, menos a leitura por IA):
 
@@ -84,7 +85,7 @@ Quer testar antes, sem Telegram? `python -m app sim` abre um simulador no termin
 **Consumo (km/l)**: é calculado entre dois registros com km e supõe tanque cheio e um carro só.
 
 **Sugestão de orçamento**: aparece ao cadastrar o salário ou com `orcamento`. A conta é
-salário − 30% guardados − fixos − parcelas = dia a dia, dividido por categoria. A divisão segue a
+salário − 30% guardados − fixos − parcelas − anuais = dia a dia, dividido por categoria. A divisão segue a
 média dos últimos 3 meses completos. Antes disso, projeta os dias já registrados (mínimo de 14) ou
 usa uma divisão padrão. Avisa se houver muito gasto em "Outros". Se o gasto atual não couber, o corte começa pelo que não é essencial. Nada muda até você mandar `orcamento aplicar`.
 
@@ -97,12 +98,13 @@ usa uma divisão padrão. Avisa se houver muito gasto em "Outros". Se o gasto at
 | `alterar 12 crédito inter` / `alterar 12 #lazer` / `alterar 12 ontem 20:00` | cartão / categoria / data |
 | `alterar fixo 1 1600` / `alterar fixo 1 dia 10` | valor / vencimento do fixo |
 | `alterar parcela 2 380` / `alterar parcela 2 5x` | valor da parcela / quantas faltam |
+| `alterar anual 1 3100` / `alterar anual 1 março` | valor total / mês em que começa |
 | `alterar salario 5500`, `alterar meta 1200`, `alterar limite mercado 900` | substitui o valor |
 
 Também aceita `editar`, `corrigir` e `mudar`. Mandar `fixo aluguel 1600` ou
 `parcela geladeira 350 7x` com um nome que já existe atualiza o cadastro em vez de duplicar.
 
-Fixos e parcelas entram sozinhos na projeção de economia. Não registre o aluguel
+Fixos, parcelas e gastos anuais entram sozinhos na projeção de economia. Não registre o aluguel
 também como gasto avulso, senão ele conta duas vezes.
 
 Só pode rodar **uma cópia do bot por vez**. Se você abrir uma segunda, ela fecha
@@ -180,6 +182,7 @@ app/
   speech.py        áudio -> texto (Whisper local) e números falados
   receipt.py       foto do cupom fiscal: QR code + página da Sefaz
   vision.py        foto sem QR code: leitura pelo Gemini (opcional)
+  annual.py        gastos anuais (IPVA, seguro, manutenção)
   listing.py       lista detalhada dos gastos, com filtros
   budget.py        sugestão de orçamento a partir do salário
   fuel.py          abastecimento: litros, km e consumo

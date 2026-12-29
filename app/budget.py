@@ -12,7 +12,7 @@ from datetime import timedelta
 from .categories import display_category
 from .cycle import get_cycle
 from .db import Database
-from .finance import HISTORY_MONTHS, commitments, ym_of
+from .finance import HISTORY_MONTHS, annual_due, commitments, ym_of
 from .money import format_brl
 from .reports import from_utc_str, to_utc_str, ym_total
 from .textutil import norm
@@ -38,6 +38,7 @@ class Budget:
     save: int                 # valor a guardar
     fixed: int
     installments: int
+    annual: int               # gastos anuais que caem neste período
     pool: int                 # sobra para o dia a dia (pode ser negativa)
     average: dict[str, int]   # média mensal por categoria; vazio = sem histórico
     periods: int              # meses (ou faturas) completos usados na média
@@ -110,9 +111,10 @@ def build(db: Database, chat_id: int, now, pct: int | None = None) -> Budget:
     if pct is None:  # meta maior que 30% já cadastrada continua valendo
         save = min(max(save, db.setting(chat_id, "meta") or 0), salary)
     fixed, installments, _ = commitments(db, chat_id, ym)
-    pool = salary - save - fixed - installments
+    annual, _ = annual_due(db, chat_id, ym)
+    pool = salary - save - fixed - installments - annual
     average, periods, days = _averages(db, chat_id, ym, now)
-    return Budget(salary, round(save / salary * 100), save, fixed, installments, pool, average, periods,
+    return Budget(salary, round(save / salary * 100), save, fixed, installments, annual, pool, average, periods,
                   days, split_pool(pool, average))
 
 
@@ -141,11 +143,12 @@ def _header(b: Budget) -> list[str]:
     return [f"Salário líquido: {format_brl(b.salary)}",
             f"🐷 Guardar: {format_brl(b.save)} {pct(b.save)}",
             f"📌 Fixos: {format_brl(b.fixed)} {pct(b.fixed)}",
-            f"💳 Parcelas: {format_brl(b.installments)} {pct(b.installments)}"]
+            f"💳 Parcelas: {format_brl(b.installments)} {pct(b.installments)}",
+            *([f"🗓️ Anuais: {format_brl(b.annual)} {pct(b.annual)}"] if b.annual else [])]
 
 
 def _does_not_fit(b: Budget) -> str:
-    committed = b.fixed + b.installments
+    committed = b.fixed + b.installments + b.annual
     out = ["🧮 Sugestão de orçamento", ""] + _header(b) + [""]
     if committed >= b.salary:
         out.append(f"🚨 Fixos e parcelas passam do salário ou o consomem inteiro ({format_brl(committed)}).")

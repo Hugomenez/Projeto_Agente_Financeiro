@@ -58,6 +58,15 @@ CREATE TABLE IF NOT EXISTS installments (
     start_ym INTEGER NOT NULL,       -- mês da 1ª parcela restante (ano*12 + mês-1)
     count INTEGER NOT NULL           -- parcelas a partir de start_ym
 );
+CREATE TABLE IF NOT EXISTS annuals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    description TEXT NOT NULL,
+    cents INTEGER NOT NULL,          -- valor total de cada ano
+    card TEXT,
+    start_ym INTEGER NOT NULL,       -- mês da 1ª cobrança (ano*12 + mês-1); repete a cada 12
+    count INTEGER NOT NULL           -- parcelas por ano (1 = à vista)
+);
 CREATE TABLE IF NOT EXISTS fuel (
     expense_id INTEGER PRIMARY KEY,  -- gasto a que o abastecimento pertence
     chat_id INTEGER NOT NULL,
@@ -194,6 +203,7 @@ class Database:
         "expenses": {"ts_utc", "cents", "description", "category", "pay_type", "card"},
         "fixed": {"description", "cents", "category", "due_day"},
         "installments": {"description", "cents", "card", "start_ym", "count"},
+        "annuals": {"description", "cents", "card", "start_ym", "count"},
     }
 
     def get(self, table, chat_id, row_id):
@@ -296,6 +306,24 @@ class Database:
         row = self._run("SELECT * FROM fixed WHERE chat_id=? AND id=?", (chat_id, fixed_id), "one")
         if row:
             self._run("DELETE FROM fixed WHERE chat_id=? AND id=?", (chat_id, fixed_id))
+        return row
+
+    # ---- gastos anuais
+    def add_annual(self, chat_id, description, cents, card, start_ym, count) -> int:
+        cur = self._run(
+            "INSERT INTO annuals (chat_id, description, cents, card, start_ym, count)"
+            " VALUES (?,?,?,?,?,?)",
+            (chat_id, description, cents, card, start_ym, count),
+        )
+        return cur.lastrowid
+
+    def annuals(self, chat_id):
+        return self._run("SELECT * FROM annuals WHERE chat_id=? ORDER BY id", (chat_id,), "all")
+
+    def delete_annual(self, chat_id, annual_id):
+        row = self.get("annuals", chat_id, annual_id)
+        if row:
+            self._run("DELETE FROM annuals WHERE chat_id=? AND id=?", (chat_id, annual_id))
         return row
 
     # ---- parcelas

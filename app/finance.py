@@ -50,6 +50,14 @@ def commitments(db: Database, chat_id: int, ym: int) -> tuple[int, int, list]:
     return fixed_total, sum(r["cents"] for r in due), due
 
 
+def annual_due(db: Database, chat_id: int, ym: int) -> tuple[int, list]:
+    """(total, itens) dos gastos anuais (IPVA, seguro...) que caem no mês ym."""
+    from .annual import due
+
+    items = due(db, chat_id, ym)
+    return sum(i["cents"] for i in items), items
+
+
 # ---- salário e meta
 def _money_setting(db, chat_id, key, args, label, example, saved_msg):
     found = find_amount(args)
@@ -481,9 +489,10 @@ def plan(db: Database, chat_id: int, now: datetime) -> str:
 
     ym = ym_of(now, db, chat_id)
     fixed_total, inst_total, due = commitments(db, chat_id, ym)
+    year_total, year_items = annual_due(db, chat_id, ym)
     n_fixed = len(db.fixed(chat_id))
     spent, var_month, var_future, how = _variable_estimate(db, chat_id, now)
-    saving = salary - fixed_total - inst_total - var_month
+    saving = salary - fixed_total - inst_total - year_total - var_month
     goal = db.setting(chat_id, "meta")
 
     pay_day = db.setting(chat_id, "salario_dia")
@@ -499,6 +508,7 @@ def plan(db: Database, chat_id: int, now: datetime) -> str:
         f"Salário líquido: {format_brl(salary)}{pay}",
         f"− Fixos ({n_fixed}): {format_brl(fixed_total)}",
         f"− Parcelas ({len(due)}): {format_brl(inst_total)}",
+        *([f"− Anuais ({_annual_names(year_items)}): {format_brl(year_total)}"] if year_items else []),
         f"− Dia a dia: {format_brl(var_month)}",
         f"   gasto até agora {format_brl(spent)}; estimativa: {how}",
         f"= Economia prevista: {format_brl(saving)} ({saving / salary * 100:.0f}% do salário)",
@@ -508,7 +518,7 @@ def plan(db: Database, chat_id: int, now: datetime) -> str:
 
     _, days_left = _period_days(db, chat_id, now)
     rest_of = "até o fechamento da fatura" if cycle.is_invoice else "no resto do mês"
-    free = salary - fixed_total - inst_total - spent - (goal or 0)
+    free = salary - fixed_total - inst_total - year_total - spent - (goal or 0)
     if goal:
         out.append("")
         out.append(f"🎯 Meta: guardar {format_brl(goal)}")
@@ -538,13 +548,22 @@ def plan(db: Database, chat_id: int, now: datetime) -> str:
     for k in range(1, MONTHS_AHEAD + 1):
         m = ym + k
         inst = sum(r["cents"] for r in rows if _due_this_month(r, m))
-        s = salary - fixed_total - inst - var_future
+        year_total, year_items = annual_due(db, chat_id, m)
+        s = salary - fixed_total - inst - year_total - var_future
         accumulated += s
         ended = [r["description"] for r in rows if r["start_ym"] + r["count"] == m]
         note = f"  (acabou: {', '.join(ended)})" if ended else ""
+        if year_items:
+            note += f"  (🗓️ {_annual_names(year_items)}: {format_brl(year_total)})"
         out.append(f"{ym_label(m)}: {format_brl(s)}{note}")
     out.append(f"Total em {MONTHS_AHEAD} {word}: {format_brl(accumulated)}")
     return "\n".join(out)
+
+
+def _annual_names(items) -> str:
+    from .annual import label
+
+    return ", ".join(label(i) for i in items)
 
 
 def _pct(v: float) -> str:
@@ -562,14 +581,15 @@ def panorama(db: Database, chat_id: int, now: datetime, back: int = 0) -> str:
     rows = db.between(chat_id, to_utc_str(s), to_utc_str(e))
     fixed = list(db.fixed(chat_id))
     inst = [r for r in db.installments(chat_id) if _due_this_month(r, ym)]
+    year_total, year_items = annual_due(db, chat_id, ym)
     salary = db.setting(chat_id, "salario")
-    if not (rows or fixed or inst or salary):
+    if not (rows or fixed or inst or year_items or salary):
         return f"📊 Nenhum gasto em {cycle.label(ym)}."
 
     daily = sum(r["cents"] for r in rows)
     fixed_total = sum(r["cents"] for r in fixed)
     inst_total = sum(r["cents"] for r in inst)
-    total = daily + fixed_total + inst_total
+    total = daily + fixed_total + inst_total + year_total
 
     # ---- por categoria: gastos do dia a dia + fixos (cada fixo tem categoria),
     # e dentro de cada categoria os itens somados pelo nome ("Uber (3x): R$ 70,00")
@@ -602,6 +622,9 @@ def panorama(db: Database, chat_id: int, now: datetime, back: int = 0) -> str:
                           f" ({_remaining(r, ym)}x restantes)"
                           for r in sorted(inst, key=lambda r: -r["cents"]))
         lines.append((inst_total, f"💳 Parcelas no cartão: {format_brl(inst_total)}\n{names}"))
+    if year_items:
+        names = "\n".join(f"   • {_annual_names([i])}: {format_brl(i['cents'])}" for i in year_items)
+        lines.append((year_total, f"🗓️ Gastos anuais: {format_brl(year_total)}\n{names}"))
     for cat, v in by_cat.items():
         line = f"{display_category(cat)}: {format_brl(v)}"
         if cat in limits:
@@ -618,7 +641,8 @@ def panorama(db: Database, chat_id: int, now: datetime, back: int = 0) -> str:
 
     out += ["", f"💸 Total de gastos: {format_brl(total)}",
             f"   dia a dia {format_brl(daily)} ({len(rows)}) · parcelas {format_brl(inst_total)} · "
-            f"fixos {format_brl(fixed_total)}"]
+            f"fixos {format_brl(fixed_total)}"
+            + (f" · anuais {format_brl(year_total)}" if year_total else "")]
     if "total" in limits:
         p = daily / limits["total"] * 100
         out.append(f"   limite do dia a dia: {format_brl(daily)} / {format_brl(limits['total'])} {bar(p)} {p:.0f}%")
@@ -640,7 +664,7 @@ def panorama(db: Database, chat_id: int, now: datetime, back: int = 0) -> str:
 
     if back == 0:  # período em andamento: projeta até o fechamento
         _, var_month, _, how = _variable_estimate(db, chat_id, now)
-        proj_total = var_month + fixed_total + inst_total
+        proj_total = var_month + fixed_total + inst_total + year_total
         if var_month > daily:
             line = f"📈 Projeção até o fechamento ({how}): gastos {format_brl(proj_total)}"
             if salary:
@@ -664,6 +688,9 @@ def panorama(db: Database, chat_id: int, now: datetime, back: int = 0) -> str:
     for r in inst:
         k = pay_label("credito", r["card"])
         by_pay[k] = by_pay.get(k, 0) + r["cents"]
+    for i in year_items:
+        k = pay_label("credito" if i["card"] else None, i["card"])
+        by_pay[k] = by_pay.get(k, 0) + i["cents"]
     if by_pay:
         out += ["", "Por cartão / pagamento (sem fixos):"]
         out += [f"{k}: {format_brl(v)}" for k, v in sorted(by_pay.items(), key=lambda kv: -kv[1])]
